@@ -2,6 +2,7 @@
 .env.*
 !.env.example
 __pycache__/
+.venv/
 .env.local
 *.log
 *.pyc

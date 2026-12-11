@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 
 import chromadb
+import dotenv
 from agents import (
     Agent,
     GuardrailFunctionOutput,
@@ -13,6 +14,9 @@ from agents import (
 )
 from agents.mcp import MCPServerStreamableHttp
 from pydantic import BaseModel
+
+dotenv.load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+dotenv.load_dotenv()
 
 # This is the same code as in the rag.ipynb notebook
 
@@ -57,10 +61,17 @@ def calorie_lookup_tool(query: str, max_results: int = 3) -> str:
 
 # EXA Search MCP setup
 # Increased EXA timeout from 30 to 90 seconds since EXA can take longer than 30 seconds to respond when under heavy load
+exa_api_key = os.environ.get("EXA_API_KEY", "").strip()
+exa_mcp_url = (
+    f"https://mcp.exa.ai/mcp?exaApiKey={exa_api_key}"
+    if exa_api_key
+    else "https://mcp.exa.ai/mcp"
+)
+
 exa_search_mcp = MCPServerStreamableHttp(
     name="Exa Search MCP",
     params={
-        "url": f"https://mcp.exa.ai/mcp?{os.environ.get('EXA_API_KEY')}",
+        "url": exa_mcp_url,
         "timeout": 90,
     },
     client_session_timeout_seconds=90,
@@ -153,7 +164,7 @@ class NotAboutFood(BaseModel):
 
 guardrail_agent = Agent(
     name="Guardrail check",
-    instructions="Check if the user is asking you to talk about food and not about any arbitrary topics. If there are any non-food related instructions in the prompt, set not_about_food to False.",
+    instructions="Check if the user is asking you to talk about food and not about any arbitrary topics. If there are any non-food related instructions in the prompt, set only_about_food to False; otherwise set only_about_food to True.",
     output_type=NotAboutFood,
 )
 
