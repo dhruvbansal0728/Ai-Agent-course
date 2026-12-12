@@ -81,10 +81,16 @@ def enable_gemini_thought_signatures() -> None:
     @classmethod  # type: ignore[misc]
     @functools.wraps(orig_handle_stream)
     async def patched_handle_stream(cls: Any, response: Any, stream: Any) -> Any:
-        idx_to_call_id: dict[int, str] = {}
-        idx_to_extra: dict[int, Any] = {}
+        raw_to_effective_idx: dict[int, int] = {}
+        id_to_effective_idx: dict[str, int] = {}
+        effective_to_call_id: dict[int, str] = {}
+        effective_to_extra: dict[int, Any] = {}
+        effective_has_name: dict[int, bool] = {}
+        effective_has_args: dict[int, bool] = {}
+        next_effective_idx = 0
 
         async def wrapped_stream() -> Any:
+            nonlocal next_effective_idx
             async for chunk in stream:
                 choices = getattr(chunk, "choices", None)
                 if choices:
@@ -92,16 +98,56 @@ def enable_gemini_thought_signatures() -> None:
                     tool_calls = getattr(delta, "tool_calls", None) if delta else None
                     if tool_calls:
                         for tc_delta in tool_calls:
-                            idx = getattr(tc_delta, "index", 0)
+                            raw_idx = tc_delta.index if tc_delta.index is not None else 0
                             tc_id = getattr(tc_delta, "id", None)
+                            tc_fn = getattr(tc_delta, "function", None)
+                            tc_name = getattr(tc_fn, "name", None) if tc_fn else None
+                            tc_args = getattr(tc_fn, "arguments", None) if tc_fn else None
+
                             if tc_id:
-                                idx_to_call_id[idx] = tc_id
+                                if tc_id in id_to_effective_idx:
+                                    eff_idx = id_to_effective_idx[tc_id]
+                                else:
+                                    eff_idx = next_effective_idx
+                                    next_effective_idx += 1
+                                    id_to_effective_idx[tc_id] = eff_idx
+                                raw_to_effective_idx[raw_idx] = eff_idx
+                            elif (
+                                raw_idx in raw_to_effective_idx
+                                and tc_name
+                                and effective_has_name.get(raw_to_effective_idx[raw_idx])
+                                and effective_has_args.get(raw_to_effective_idx[raw_idx])
+                            ):
+                                # New parallel tool call reusing raw_idx without a distinct id
+                                eff_idx = next_effective_idx
+                                next_effective_idx += 1
+                                raw_to_effective_idx[raw_idx] = eff_idx
+                            elif raw_idx in raw_to_effective_idx:
+                                eff_idx = raw_to_effective_idx[raw_idx]
+                            else:
+                                eff_idx = next_effective_idx
+                                next_effective_idx += 1
+                                raw_to_effective_idx[raw_idx] = eff_idx
+
+                            tc_delta.index = eff_idx
+                            if tc_id:
+                                effective_to_call_id[eff_idx] = tc_id
+                            if tc_name:
+                                effective_has_name[eff_idx] = True
+                            if tc_args:
+                                effective_has_args[eff_idx] = True
+
                             extra = _extract_extra_content(tc_delta)
                             if extra is not None:
-                                idx_to_extra[idx] = extra
-                            if idx in idx_to_call_id and idx in idx_to_extra:
+                                effective_to_extra[eff_idx] = extra
+
+                            if (
+                                eff_idx in effective_to_call_id
+                                and eff_idx in effective_to_extra
+                            ):
                                 _store_thought_signature(
-                                    idx_to_call_id[idx], idx_to_extra[idx]
+                                    effective_to_call_id[eff_idx],
+                                    effective_to_extra[eff_idx],
                                 )
                 yield chunk
 
