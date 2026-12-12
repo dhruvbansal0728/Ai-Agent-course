@@ -1,66 +1,27 @@
 import os
+import sys
 from pathlib import Path
 
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 import chromadb
-import dotenv
 from agents import (
     Agent,
     GuardrailFunctionOutput,
-    OpenAIChatCompletionsModel,
-    RunConfig,
     RunContextWrapper,
     Runner,
     TResponseInputItem,
     function_tool,
     input_guardrail,
-    set_default_openai_api,
-    set_default_openai_client,
-    set_tracing_disabled,
 )
 from agents.mcp import MCPServerStreamableHttp
-from openai import AsyncOpenAI
 from pydantic import BaseModel
 
-dotenv.load_dotenv(Path(__file__).resolve().parent.parent / ".env")
-dotenv.load_dotenv()
+from gemini_compat import build_run_config, load_project_env
 
-
-def build_run_config() -> RunConfig | None:
-    """Configure OpenAI-compatible client/model (e.g. Gemini) for agents and guardrails."""
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    base_url = os.getenv("OPENAI_BASE_URL", "").strip()
-    default_model = os.getenv("OPENAI_DEFAULT_MODEL", "").strip()
-
-    if not base_url and api_key.startswith("AIza"):
-        base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
-    elif "generativelanguage.googleapis.com" in base_url:
-        trimmed = base_url.rstrip("/")
-        if trimmed.endswith("/v1beta") or trimmed.endswith("/v1"):
-            base_url = f"{trimmed}/openai/"
-        elif not trimmed.endswith("/openai"):
-            base_url = f"{trimmed}/"
-        else:
-            base_url = f"{trimmed}/"
-
-    if base_url and api_key:
-        model_name = default_model or "gemini-2.5-flash"
-        os.environ["OPENAI_BASE_URL"] = base_url
-        os.environ["OPENAI_DEFAULT_MODEL"] = model_name
-        set_tracing_disabled(True)
-        client = AsyncOpenAI(api_key=api_key, base_url=base_url)
-        set_default_openai_client(client)
-        set_default_openai_api("chat_completions")
-        return RunConfig(
-            model=OpenAIChatCompletionsModel(
-                model=model_name,
-                openai_client=client,
-            )
-        )
-
-    if default_model:
-        return RunConfig(model=default_model)
-
-    return None
+load_project_env()
 
 # This is the same code as in the rag.ipynb notebook
 

@@ -1,12 +1,16 @@
 import asyncio
 import os
+import sys
 import traceback
 from pathlib import Path
 
-import dotenv
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
-dotenv.load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=True)
-dotenv.load_dotenv(override=True)
+from gemini_compat import build_run_config, format_agent_error, load_project_env
+
+load_project_env()
 
 import chainlit as cl
 from agents import (
@@ -14,31 +18,11 @@ from agents import (
     Runner,
     SQLiteSession,
 )
-from nutrition_agent import build_run_config, exa_search_mcp, nutrition_agent
+from nutrition_agent import exa_search_mcp, nutrition_agent
 from openai.types.responses import ResponseTextDeltaEvent
 
 _mcp_lock = asyncio.Lock()
 _mcp_connected = False
-
-
-def format_agent_error(exc: Exception) -> str:
-    """Format API/runtime errors with endpoint and model context (no secrets)."""
-    resp = getattr(exc, "response", None)
-    if resp is not None:
-        url = str(getattr(resp, "url", ""))
-        status = getattr(resp, "status_code", "")
-        model = os.getenv("OPENAI_DEFAULT_MODEL", "default")
-        body_text = ""
-        try:
-            body_text = resp.text.strip()
-        except Exception:
-            pass
-        detail = f" — {body_text}" if body_text else ""
-        return (
-            f"An error occurred while processing your request: {exc} "
-            f"(HTTP {status} at `{url}`, model `{model}`{detail})"
-        )
-    return f"An error occurred while processing your request: {exc}"
 
 
 @cl.on_chat_start
