@@ -1,5 +1,6 @@
 import asyncio
 import os
+import traceback
 from pathlib import Path
 
 import dotenv
@@ -10,39 +11,34 @@ dotenv.load_dotenv(override=True)
 import chainlit as cl
 from agents import (
     InputGuardrailTripwireTriggered,
-    OpenAIChatCompletionsModel,
-    RunConfig,
     Runner,
     SQLiteSession,
-    set_tracing_disabled,
 )
-from nutrition_agent import exa_search_mcp, nutrition_agent
-from openai import AsyncOpenAI
+from nutrition_agent import build_run_config, exa_search_mcp, nutrition_agent
 from openai.types.responses import ResponseTextDeltaEvent
 
 _mcp_lock = asyncio.Lock()
 _mcp_connected = False
 
 
-def get_run_config() -> RunConfig | None:
-    """Build RunConfig using custom OpenAI-compatible settings (e.g. Gemini) when configured."""
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    base_url = os.getenv("OPENAI_BASE_URL", "").strip()
-    default_model = os.getenv("OPENAI_DEFAULT_MODEL", "").strip()
-
-    if base_url and api_key:
-        set_tracing_disabled(True)
-        client = AsyncOpenAI(api_key=api_key, base_url=base_url)
-        model = OpenAIChatCompletionsModel(
-            model=default_model or "gemini-2.5-flash",
-            openai_client=client,
+def format_agent_error(exc: Exception) -> str:
+    """Format API/runtime errors with endpoint and model context (no secrets)."""
+    resp = getattr(exc, "response", None)
+    if resp is not None:
+        url = str(getattr(resp, "url", ""))
+        status = getattr(resp, "status_code", "")
+        model = os.getenv("OPENAI_DEFAULT_MODEL", "default")
+        body_text = ""
+        try:
+            body_text = resp.text.strip()
+        except Exception:
+            pass
+        detail = f" — {body_text}" if body_text else ""
+        return (
+            f"An error occurred while processing your request: {exc} "
+            f"(HTTP {status} at `{url}`, model `{model}`{detail})"
         )
-        return RunConfig(model=model)
-
-    if default_model:
-        return RunConfig(model=default_model)
-
-    return None
+    return f"An error occurred while processing your request: {exc}"
 
 
 @cl.on_chat_start
@@ -86,7 +82,7 @@ async def on_message(message: cl.Message):
         if mcp_connected
         else nutrition_agent.clone(mcp_servers=[])
     )
-    run_config = get_run_config()
+    run_config = build_run_config()
 
     msg = cl.Message(content="")
     streamed = False
@@ -134,9 +130,8 @@ async def on_message(message: cl.Message):
             content="I can only help with food and nutrition-related questions. Please ask me about meals, ingredients, or calories!"
         ).send()
     except Exception as exc:
-        await cl.Message(
-            content=f"An error occurred while processing your request: {exc}"
-        ).send()
+        traceback.print_exc()
+        await cl.Message(content=format_agent_error(exc)).send()
 
 
 if (

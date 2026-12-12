@@ -1,4 +1,5 @@
 import os
+import traceback
 from pathlib import Path
 
 import dotenv
@@ -12,6 +13,8 @@ from agents import (
     RunConfig,
     Runner,
     SQLiteSession,
+    set_default_openai_api,
+    set_default_openai_client,
     set_tracing_disabled,
 )
 from nutrition_agent import nutrition_agent
@@ -25,19 +28,56 @@ def get_run_config() -> RunConfig | None:
     base_url = os.getenv("OPENAI_BASE_URL", "").strip()
     default_model = os.getenv("OPENAI_DEFAULT_MODEL", "").strip()
 
+    if not base_url and api_key.startswith("AIza"):
+        base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
+    elif "generativelanguage.googleapis.com" in base_url:
+        trimmed = base_url.rstrip("/")
+        if trimmed.endswith("/v1beta") or trimmed.endswith("/v1"):
+            base_url = f"{trimmed}/openai/"
+        elif not trimmed.endswith("/openai"):
+            base_url = f"{trimmed}/"
+        else:
+            base_url = f"{trimmed}/"
+
     if base_url and api_key:
+        model_name = default_model or "gemini-2.5-flash"
+        os.environ["OPENAI_BASE_URL"] = base_url
+        os.environ["OPENAI_DEFAULT_MODEL"] = model_name
         set_tracing_disabled(True)
         client = AsyncOpenAI(api_key=api_key, base_url=base_url)
-        model = OpenAIChatCompletionsModel(
-            model=default_model or "gemini-2.5-flash",
-            openai_client=client,
+        set_default_openai_client(client)
+        set_default_openai_api("chat_completions")
+        return RunConfig(
+            model=OpenAIChatCompletionsModel(
+                model=model_name,
+                openai_client=client,
+            )
         )
-        return RunConfig(model=model)
 
     if default_model:
         return RunConfig(model=default_model)
 
     return None
+
+
+def format_agent_error(exc: Exception) -> str:
+    """Format API/runtime errors with endpoint and model context (no secrets)."""
+    resp = getattr(exc, "response", None)
+    if resp is not None:
+        url = str(getattr(resp, "url", ""))
+        status = getattr(resp, "status_code", "")
+        model = os.getenv("OPENAI_DEFAULT_MODEL", "default")
+        body_text = ""
+        try:
+            body_text = resp.text.strip()
+        except Exception:
+            pass
+        detail = f" — {body_text}" if body_text else ""
+        return (
+            f"An error occurred while processing your request: {exc} "
+            f"(HTTP {status} at `{url}`, model `{model}`{detail})"
+        )
+    return f"An error occurred while processing your request: {exc}"
 
 
 @cl.on_chat_start
@@ -95,9 +135,8 @@ async def on_message(message: cl.Message):
         elif result.final_output:
             await cl.Message(content=str(result.final_output)).send()
     except Exception as exc:
-        await cl.Message(
-            content=f"An error occurred while processing your request: {exc}"
-        ).send()
+        traceback.print_exc()
+        await cl.Message(content=format_agent_error(exc)).send()
 
 
 if (
